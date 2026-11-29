@@ -1,0 +1,67 @@
+name: Build Mena Launcher APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v3
+      - uses: android-actions/setup-android@v3
+      - name: Build project
+        run: |
+          mkdir -p app/src/main/java/com/mena/tvlauncher app/src/main/assets app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.mena.tvlauncher">
+            <uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+            <queries><intent><action android:name="android.intent.action.MAIN"/></intent></queries>
+            <application android:allowBackup="true" android:label="Mena TV Launcher" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+              <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent-filter></activity>
+            </application>
+          </manifest>
+          XML
+          cat > app/src/main/java/com/mena/tvlauncher/MainActivity.kt <<'KT'
+          package com.mena.tvlauncher
+          import android.content.Intent; import android.os.Bundle; import android.provider.Settings; import android.webkit.JavascriptInterface; import android.webkit.WebView; import android.webkit.WebViewClient; import androidx.appcompat.app.AppCompatActivity; import org.json.JSONArray; import org.json.JSONObject
+          class MainActivity : AppCompatActivity() {
+            lateinit var webView: WebView
+            override fun onCreate(savedInstanceState: Bundle?) {
+              super.onCreate(savedInstanceState); webView = WebView(this); setContentView(webView)
+              webView.settings.javaScriptEnabled = true; webView.settings.domStorageEnabled = true
+              webView.addJavascriptInterface(Bridge(), "Android"); webView.webViewClient = WebViewClient()
+              webView.loadUrl("file:///android_asset/launcher.html")
+            }
+            inner class Bridge {
+              @JavascriptInterface fun getInstalledApps(): String {
+                val pm = packageManager; val intent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER) }; val apps = pm.queryIntentActivities(intent, 0); val arr = JSONArray()
+                for (i in apps) { val o = JSONObject(); o.put("package", i.activityInfo.packageName); o.put("label", i.loadLabel(pm).toString()); arr.put(o) }; return arr.toString()
+              }
+              @JavascriptInterface fun launchApp(p: String): Boolean { return try { val i = packageManager.getLaunchIntentForPackage(p); if (i != null) { startActivity(i); true } else false } catch (e: Exception) { false } }
+              @JavascriptInterface fun openWifi() { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+              @JavascriptInterface fun openSettings() { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+              @JavascriptInterface fun getTmdbKey(): String { return "85cbbfb9406871c1132cd3b236ee387c" }
+            }
+          }
+          KT
+          cat > app/src/main/assets/launcher.html <<'HTML'
+          <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#000;color:#fff;font-family:sans-serif}.bg{position:fixed;inset:0;z-index:-1}.bg img{width:100%;height:100%;object-fit:cover;animation:ken 25s infinite alternate}@keyframes ken{from{transform:scale(1)}to{transform:scale(1.2)}}.top{position:fixed;top:0;left:0;right:0;padding:20px;display:flex;justify-content:space-between;background:linear-gradient(to bottom,rgba(0,0,0,.8),transparent)}.clock{font-size:64px;font-weight:200}.dock{position:fixed;bottom:20px;left:20px;right:20px;display:flex;gap:12px;overflow:auto}.app{width:180px;height:100px;background:rgba(255,255,255,.15);backdrop-filter:blur(10px);border-radius:12px;display:flex;align-items:center;justify-content:center}</style></head><body><div class="bg"><img id="bg"></div><div class="top"><div><div class="clock" id="c"></div><div id="d"></div></div><div><button onclick="Android.openWifi()">📶</button> <button onclick="Android.openSettings()">⚙️</button></div></div><div style="margin-top:140px;padding:20px"><h1 id="title">MENA</h1></div><div class="dock" id="dock"></div><script>function clk(){const n=new Date();let h=n.getHours(),m=n.getMinutes().toString().padStart(2,'0');const a=h>=12?'PM':'AM';h=h%12||12;document.getElementById('c').innerHTML=h+':'+m+' <span style="font-size:24px">'+a+'</span>';document.getElementById('d').textContent=n.toDateString()}setInterval(clk,1000);clk();function loadApps(){try{const a=JSON.parse(Android.getInstalledApps());const d=document.getElementById('dock');a.slice(0,12).forEach(x=>{const e=document.createElement('div');e.className='app';e.textContent=x.label;e.onclick=()=>Android.launchApp(x.package);d.appendChild(e)})}catch(e){}}async function tmdb(){const k=Android.getTmdbKey();try{const r=await fetch('https://api.themoviedb.org/3/trending/all/day?api_key='+k);const j=await r.json();const m=j.results.filter(x=>x.backdrop_path)[0];document.getElementById('bg').src='https://image.tmdb.org/t/p/original'+m.backdrop_path;document.getElementById('title').textContent=(m.title||m.name).toUpperCase()}catch(e){}}loadApps();tmdb();</script></body></html>
+          HTML
+          echo 'include ":app"' > settings.gradle
+          cat > build.gradle <<'G'
+          buildscript { repositories { google(); mavenCentral() } dependencies { classpath "com.android.tools.build:gradle:8.1.2"; classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.10" } } allprojects { repositories { google(); mavenCentral() } }
+          G
+          cat > app/build.gradle <<'G'
+          plugins { id "com.android.application"; id "org.jetbrains.kotlin.android" } android { namespace "com.mena.tvlauncher"; compileSdk 34; defaultConfig { applicationId "com.mena.tvlauncher"; minSdk 21; targetSdk 34; versionCode 1; versionName "1.0" } buildTypes { release { minifyEnabled false } } } dependencies { implementation "androidx.appcompat:appcompat:1.6.1"; implementation "androidx.core:core-ktx:1.12.0" }
+          G
+          gradle wrapper --gradle-version 8.2
+      - name: Build APK
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MenaTVLauncher-APK
+          path: app/build/outputs/apk/debug/*.apk
